@@ -563,7 +563,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     fatal("internal: x64: a float Select the -O0 fixup walk did not see in {}", f_.name);
 #endif
         if (f_.float_selects) lower_float_selects();
-        if (opt_ && !mod_.shared) form_switches(f_);
+        if (opt_) form_switches(f_);
         remove_unreachable(f_);
         if (any_of(f_.blocks, [](const Block* b) {
                 return !b->insts.empty() && b->insts[0]->op == Op::Phi;
@@ -1085,7 +1085,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 }
         fold_tls_addresses();
         compute_positions();
-        if (opt_ && !mod_.shared) find_jump_tables();
+        if (opt_) find_jump_tables();
         compute_scratch_points();
         vec_loads_.clear();
         build_intervals(compute_live_out());
@@ -3314,8 +3314,13 @@ class FuncGen : public FuncAlloc<FuncGen> {
         for (auto& [at, blk] : jump_fix_)
             a_.patch32(at, u32(i64(block_pos_[blk->id]) - i64(at + 4)));
         for (auto [at, to] : pos_fix_) a_.patch32(at, u32(i64(to) - i64(at + 4)));
+        for (auto [at, to] : table_base_fix_) a_.patch32(at, u32(i64(to) - i64(at + 4)));
         for (const TableFix& tf : table_fix_) {
             i64 to = i64(block_pos_[jump_target_[tf.target->id]->id]);
+            if (mod_.shared) {
+                a_.patch32(tf.at, u32(to - i64(tf.at + 4)));
+                continue;
+            }
             out_.abs.push_back({u32(tf.at), -1, to, false, false, false, false, true});
         }
     }
@@ -3508,8 +3513,17 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (r.code) r.addend = i64(map(usize(r.addend)));
         }
         for (CallFix& c : out_.calls) c.at = map(c.at);
+        for (auto [at0, table0] : table_base_fix_) {
+            i64 at = i64(map(at0)), table = i64(map(table0));
+            a_.patch32(usize(at), u32(table - (at + 4)));
+        }
         for (const TableFix& tf : table_fix_) {
             i64 to_pos = i64(new_label[label_of[jump_target_[tf.target->id]->id]]);
+            if (mod_.shared) {
+                i64 at = i64(map(tf.at));
+                a_.patch32(usize(at), u32(to_pos - (at + 4)));
+                continue;
+            }
             out_.abs.push_back({u32(map(tf.at)), -1, to_pos, false, false, false, false, true});
         }
     }
@@ -4680,6 +4694,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             a_.alu_ri(Alu::Cmp, index_reg, i32(jt.range - 1), w);
             jump_block(CA, jump_target_[jt.dflt->id]);
         }
+        if (mod_.shared) return emit_relative_jump_table(jt, index_reg, w && x != R11 ? x : NoReg);
         a_.rm({0xFF}, 4, Mem{NoReg, index_reg, 8, 0}, false);
         usize table_disp = a_.last_abs_disp;
         table_jmp_end_ = a_.here();
@@ -4697,6 +4712,33 @@ class FuncGen : public FuncAlloc<FuncGen> {
             a_.u32le(0);
         }
     }
+    // Shared libraries: a table of `jmp rel32` (8 bytes each) addressed from rip, which needs no relocations.
+    // It uses only r11, and one more register parked in the red zone when the index is already in r11.
+    void emit_relative_jump_table(const JumpTable& jt, Reg index_reg, Reg unbiased) {
+        table_jmp_end_ = 0;
+        i64 bias = 0;
+        if (index_reg == R11 && unbiased != NoReg && fits_i32(-jt.min * 8)) index_reg = unbiased, bias = -jt.min * 8;
+        Reg base = index_reg != R11 ? R11 : RAX;
+        if (index_reg == R11) a_.mov_mr(gpr1_park(), RAX, 8);
+        a_.byte(base == R11 ? 0x4C : 0x48), a_.byte(0x8D), a_.byte(base == R11 ? 0x1D : 0x05);
+        usize table_at = a_.pos();
+        a_.u32le(0);
+        a_.lea(R11, Mem{static_cast<i8>(base), static_cast<i8>(index_reg), 8, i32(bias)}, true);
+        if (index_reg == R11) a_.mov_rm(RAX, gpr1_park(), true);
+        a_.byte(0x41), a_.byte(0xFF), a_.byte(0xE3);
+        usize pad = a_.pos();
+        while (a_.pos() % 8) a_.byte(0xCC);
+        usize table = a_.pos();
+        table_pads_.push_back({pad, table});
+        table_base_fix_.push_back({table_at, table});
+        for (Block* t : jt.targets) {
+            a_.byte(0xE9);
+            table_fix_.push_back({a_.pos(), table, jump_target_[t->id]});
+            a_.u32le(0);
+            for (int k = 0; k < 3; ++k) a_.byte(0xCC);
+        }
+    }
+    Vec<Pair<usize, usize>> table_base_fix_;
     struct TableFix {
         usize at, base;
         Block* target;

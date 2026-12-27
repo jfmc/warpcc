@@ -554,7 +554,7 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         sink_single_uses(f);
     }
     realign_locals(f);
-    if (!f.switches.empty()) lower_switches(f, target_has_jump_tables && !m.shared), canonicalize_constants(f);
+    if (!f.switches.empty()) lower_switches(f, target_has_jump_tables), canonicalize_constants(f);
     compute_rpo(f);
 #ifdef FTL_CHECKED
     checked_dominance(f, "the passes after the last checkpoint");
