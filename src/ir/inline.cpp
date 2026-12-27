@@ -1592,7 +1592,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     constexpr i64 scc_sites = 6;
     constexpr usize split_scc = 1536;
     constexpr u32 scc_loop_cap = 1000;
-    constexpr u32 scc_always_limit = 32, scc_wrapper_budget = 16;
+    constexpr u32 scc_always_limit = always_attr_limit, scc_wrapper_budget = 16;
     constexpr u32 scc_wrapper_limit = 12;
     constexpr u64 frame_limit = 65536, recursive_frame_limit = 1024, small_frame = 128;
     u64 max_count = 0;
@@ -2127,7 +2127,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                         continue;
                     u64 gframe = split ? frame_of[id(g)] : frame_bytes(*g);
                     if (!frame_fits(g, gframe)) continue;
-                    if (forced && gframe > small_frame && frame_grown + gframe > recursive_frame_limit) continue;
+                    if (forced && !g->always_inline && gframe > small_frame && frame_grown + gframe > recursive_frame_limit) continue;
                     usize before = f->blocks.size();
                     bool cold_site = site_cold();
                     Block* call_block = c->block;
