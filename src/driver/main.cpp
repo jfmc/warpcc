@@ -268,6 +268,7 @@ struct Options {
     u8 pic = 0, pie = 0;
     bool reactor = false;
     bool shared = false;
+    bool export_dynamic = false;
     bool openmp = false;
     bool c_before_c23 = false;
     bool gnu89_inline = false;
@@ -990,6 +991,7 @@ Options parse_args(int argc, char** argv) {
                 if (e > v && a.compare(at, 2, "-L") == 0) o.lib_dirs.push_back(a.substr(v, e - v));
                 StringView tok = StringView(a).substr(at, e - at);
                 if (tok.starts_with("--export=")) o.exports.push_back(String(tok.substr(9)));
+                else if (tok == "-E" || tok == "-export-dynamic" || tok == "--export-dynamic") o.export_dynamic = true;
                 else if (tok.starts_with("-soname=")) o.install_name = String(tok.substr(8));
                 else if (tok.starts_with("-install_name=")) o.install_name = String(tok.substr(14));
                 else if (tok.starts_with("-rpath=")) o.rpaths.push_back(String(tok.substr(7)));
@@ -1115,7 +1117,7 @@ Options parse_args(int argc, char** argv) {
             continue;
         else if (a == "-pie" || a == "-static-pie")
             note_no_effect(a + " has no effect: FTLC's executables load at a fixed address");
-        else if (a.starts_with("-g") || a == "-pipe" || a.starts_with("-pedantic") || a == "-m64" || a == "-rdynamic"
+        else if (a.starts_with("-g") || a == "-pipe" || a.starts_with("-pedantic") || a == "-m64"
                  || a == "-no-pie" || a.starts_with("-static"))
             continue;
         else if (a.starts_with("-x") && (a.size() > 2 || i + 1 < argc)) {
@@ -1276,6 +1278,7 @@ Options parse_args(int argc, char** argv) {
         else if (a == "--param" && i + 1 < argc) ++i;
         else if (a.starts_with("--param=")) continue;
         else if (a == "-shared" || a == "-dynamiclib") o.shared = true;
+        else if (a == "-rdynamic") o.export_dynamic = true;
         else if (a == "-install_name" && i + 1 < argc) o.install_name = argv[++i];
         else if (a == "-rpath" && i + 1 < argc) o.rpaths.push_back(argv[++i]);
         else if (a == "-pg" || a == "--coverage")
@@ -3308,7 +3311,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 }
             }
         }
-        if (opt.shared) {
+        if (opt.shared || (Ftl::target_os_linux && opt.export_dynamic)) {
             UnorderedSet<String> seen_exp;
             for (Func* f : prog.funcs) {
                 if (!exportable_shared(f)) continue;
