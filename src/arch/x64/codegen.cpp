@@ -486,6 +486,27 @@ class FuncGen : public FuncAlloc<FuncGen> {
         f_.blocks = std::move(order);
         number_blocks(f_);
     }
+    // A block that only joins results of calls (and other values) and goes to the return returns itself, for tail_call()
+    void return_from_joins() {
+        for (bool again = true; again;) {
+            again = false;
+            for (Block* b : f_.blocks) {
+                if (b == f_.blocks[0] || b->insts.size() != 2 || b->insts[0]->op != Op::Phi || b->insts[1]->op != Op::Br) continue;
+                Inst *x = b->insts[0], *t = b->insts[1];
+                Block* r = b->succs[0];
+                if (r == b || r->insts.size() != 2 || r->insts[0]->op != Op::Phi || r->insts[1]->op != Op::Ret
+                    || r->insts[1]->ops.size() != 1 || r->insts[1]->ops[0] != r->insts[0]
+                    || r->insts[0]->ops[pred_index(r, b)] != x
+                    || none_of(x->ops, [](const Inst* o) { return o->op == Op::Call; }))
+                    continue;
+                remove_pred(r, b);
+                b->succs.clear();
+                t->set_op(Op::Ret);
+                set_operands(t, {x});
+                again = true;
+            }
+        }
+    }
     void lower_float_selects() {
         bool vex = avx_;
         Vec<Inst*> conds;
@@ -565,7 +586,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     fatal("internal: x64: a float Select the -O0 fixup walk did not see in {}", f_.name);
 #endif
         if (f_.float_selects) lower_float_selects();
-        if (opt_) form_switches(f_);
+        if (opt_) form_switches(f_), return_from_joins();
         remove_unreachable(f_);
         if (any_of(f_.blocks, [](const Block* b) {
                 return !b->insts.empty() && b->insts[0]->op == Op::Phi;

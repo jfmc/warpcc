@@ -67,6 +67,13 @@ int main(int argc, char** argv) {
                      + "assert l.tls_and_threads_test(11)==1; l.omp_sum_in_so.restype=ctypes.c_int64; "
                      + "assert l.omp_sum_in_so(1000)==500500; print('PYTHON_CTYPES PASS')\""});
 
+    // Tail calls, calls to code addresses, and asm barriers in a shared library
+    steps.push_back({"build_tailcalls_so",
+                     cc + " -std=c++23 -O2 -shared -fPIC tests_warpcc/libtailcalls.cpp -o tests_warpcc/libtailcalls" + ext});
+    steps.push_back({"build_tailcalls_host",
+                     host_cc + " -std=c++20 tests_warpcc/test_tailcalls.cpp " + dl_flag + "-o tests_warpcc/test_tailcalls"});
+    steps.push_back({"run_tailcalls", "./tests_warpcc/test_tailcalls ./tests_warpcc/libtailcalls" + ext});
+
     // --- Piece 2: External Shared-Library Linking ---
     steps.push_back({"build_zlib_link",
                      cc + " -std=c++23 -O3 tests_warpcc/test_zlib.cpp -lz -o tests_warpcc/test_zlib"});
