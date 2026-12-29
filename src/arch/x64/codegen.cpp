@@ -685,7 +685,16 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 Inst* t = b->terminator();
                 bool exit = t && t->op == Op::Ret && b->loop_depth == 0 && b->preds.size() == 1
                     && b->preds[0]->succs.size() == 2 && !(measured_share(f_, b->preds[0], b) > 0.5f);
-                return exit ? 1 + b->hint_cold : 0;
+                if (exit) return 1 + b->hint_cold;
+                // (an edge that leaves the loops from the middle of one: it would be in the path of the iterations)
+                if (b->insts.size() == 1 && t->op == Op::Br && b->loop_depth == 0 && b->preds.size() == 1) {
+                    const Block* p = b->preds[0];
+                    if (p->loop_depth > 0 && p->succs.size() == 2) {
+                        const Block* in = p->succs[p->succs[0] == b];
+                        if (in->loop_depth > 0 && !dom(in, p) && !(measured_share(f_, p, b) > 0.5f)) return 1;
+                    }
+                }
+                return 0;
             };
             Vec<Pair<int, Block*>> order;
             for (usize k = 1; k < f_.blocks.size(); ++k) order.push_back({placement(f_.blocks[k]), f_.blocks[k]});
