@@ -1929,7 +1929,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (u->op == Op::Add && u->ty == Ty::I64 && u->ops[0] == i && u->ops[1] != i
                 && (disp_const(u->ops[1]) || (disp_const(i->ops[1]) && i->ops[0]->op != Op::Add) || sym_indexed(i)))
                 continue;
-            if (is_inline_atomic_op(u) && u->ops[1] == i && std::count(u->ops.begin(), u->ops.end(), i) == 1) continue;
+            if (is_asm(u, AsmOp::Barrier)) continue;
+            if (is_inline_atomic_op(u) && u->ops.size() > 1 && u->ops[1] == i && std::count(u->ops.begin(), u->ops.end(), i) == 1) continue;
             if (u->op != Op::VMem || !vmem_address(u, i)) return false;
         }
         for (Inst* u : uses_[i->id])
@@ -6624,7 +6625,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (i->op != Op::Syscall) return false;
         AsmOp k = asm_kind(i);
         return k == AsmOp::AtomicLoad || k == AsmOp::AtomicStore || k == AsmOp::AtomicXadd || k == AsmOp::AtomicXchg
-            || (i->ops.empty() && ((k >= AsmOp::Pause && k <= AsmOp::Sfence) || k == AsmOp::Barrier));
+            || (i->ops.empty() && k >= AsmOp::Pause && k <= AsmOp::Sfence) || k == AsmOp::Barrier;
     }
     static bool plain_load(const Inst* i) { return i->op == Op::Syscall && asm_kind(i) == AsmOp::AtomicLoad; }
     void plain_atomic_access(Inst* i) {
