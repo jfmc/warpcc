@@ -284,7 +284,7 @@ static bool known_non_negative(Inst* v) {
 
 static bool known_non_zero(const Inst* v, int depth = 0) {
     if (v->is_const()) return v->imm != 0;
-    if (v->op == Op::StrAddr || v->op == Op::Alloca) return true;
+    if (v->op == Op::StrAddr || v->op == Op::Alloca || (v->op == Op::GlobalAddr && v->imm >= 0)) return true;
     if (depth > 3) return false;
     if (v->op == Op::Or) return known_non_zero(v->ops[0], depth + 1) || known_non_zero(v->ops[1], depth + 1);
     return false;
@@ -572,6 +572,23 @@ int compare_in_range(Op op, u64 m, i64 imm, bool wide) {
     }
 }
 
+// The addresses of a local variable (or of its end) and of a global one
+static bool local_and_global(const Inst* a, const Inst* b) {
+    i64 off = 0;
+    auto root = [&off](const Inst* v) {
+        off = 0;
+        while (v->op == Op::Add && v->ops[1]->is_const() && !__builtin_add_overflow(off, v->ops[1]->imm, &off)) v = v->ops[0];
+        return v;
+    };
+    for (int s = 0; s < 2; ++s, std::swap(a, b)) {
+        const Inst* g = root(b);
+        if ((g->op != Op::GlobalAddr || g->imm < 0) && g->op != Op::StrAddr) continue;
+        const Inst* l = root(a);
+        if (l->op == Op::Alloca && off >= 0 && off <= l->imm) return true;
+    }
+    return false;
+}
+
 static bool ult_one_as_eq(const Inst* i) {
     const Inst* x = i->ops[0];
     return (i->op == Op::Ult || i->op == Op::Uge) && (u64(i->ops[1]->imm) & 0xFFFFFFFFu) == 1
@@ -580,7 +597,9 @@ static bool ult_one_as_eq(const Inst* i) {
 
 [[gnu::always_inline]] static inline bool plain_compare(const Inst* i) {
     if (!is_int_compare(i->op) || i->ops[0]->op == Op::Const) return false;
-    return (i->op != Op::Eq && i->op != Op::Ne && i->op != Op::Sle) || i->ops[1]->op != Op::Const;
+    if (i->op != Op::Eq && i->op != Op::Ne && i->op != Op::Sle) return true;
+    auto address = [](Op op) { return op == Op::GlobalAddr || op == Op::StrAddr; };
+    return i->ops[1]->op != Op::Const && !address(i->ops[0]->op) && !address(i->ops[1]->op);
 }
 
 static bool offset_of_other(const Inst* i) {
@@ -2086,6 +2105,10 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                         changed = replaced(rep, i, IRBuilder(f).at_index(b, k++).constant(Ty::I32, i->op == Op::Ne));
                         continue;
                     }
+                    if (i->ops[0]->ty == Ty::I64 && local_and_global(i->ops[0], i->ops[1])) {
+                        changed = replaced(rep, i, IRBuilder(f).at_index(b, k++).constant(Ty::I32, i->op == Op::Ne));
+                        continue;
+                    }
                     if (i->ops[1]->is_const(0) && i->ops[0]->op == Op::Sub && i->ops[0]->ops[0]->is_const()) {
                         set_operands(i, {i->ops[0]->ops[1], i->ops[0]->ops[0]});
                         changed = true;
@@ -2195,6 +2218,10 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                         }
                     }
                     if (i->op != Op::And) break;
+                    if ((i->ops[0]->is_const(0) || i->ops[1]->is_const(0)) && (i->ty == Ty::I32 || i->ty == Ty::I64)) {
+                        changed = replaced(rep, i, i->ops[i->ops[1]->is_const(0)]);
+                        continue;
+                    }
                     [[fallthrough]];
                 case Op::Sub:
                 case Op::Xor:

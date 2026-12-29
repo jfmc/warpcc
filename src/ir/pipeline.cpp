@@ -533,7 +533,9 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         for (Block* b : f.blocks)
             if (!b->insts.empty() && b->insts.back()->op == Op::CondBr) {
                 const Inst* c = b->insts.back()->ops[0];
-                decided |= c->is_const()
+                auto is_zero = [](const Inst* v) { return v->op == Op::And && (v->ops[0]->is_const(0) || v->ops[1]->is_const(0)); };
+                decided |= c->is_const() || is_zero(c)
+                    || (is_int_compare(c->op) && (is_zero(c->ops[0]) || is_zero(c->ops[1])))
                     || (c->ops.size() == 2 && is_int_compare(c->op)
                         && ((c->ops[0]->is_const() && c->ops[1]->is_const()) || c->ops[0] == c->ops[1]));
             }
