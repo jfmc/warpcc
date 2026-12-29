@@ -76,6 +76,7 @@ enum class AsmOp : u8 {
 [[nodiscard]] constexpr AsmOp asm_imm_kind(i64 imm) { return static_cast<AsmOp>(imm & 0xFF); }
 [[nodiscard]] constexpr i64 asm_imm_arg(i64 imm) { return imm >> 8; }
 constexpr i64 asm_blob_dual = i64{1} << 30;
+constexpr i64 asm_blob_frame = i64{1} << 29; // its operand is the address of a buffer that only it uses
 static_assert(
     int(AsmOp::Rdtsc) == 4 && int(AsmOp::Pause) == 5 && int(AsmOp::Mfence) == 6
     && int(AsmOp::Barrier) == 10 && int(AsmOp::AtomicLoad) == 11

@@ -419,7 +419,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     bool ivec_insts_ = false;
     [[nodiscard]] i32 xmm_slot_bytes() const { return has_zmm_ ? 64 : has_ymm_ ? 32 : has_vec_ ? 16 : 8; }
     bool has_tls_ = false;
-    mutable i8 allocas_escape_ = -1;
+    mutable Vec<u8> escape_reach_;
     i32 rsp_delta_ = 0;
     u32 frame_size_ = 0;
     static bool chain_op(const Inst* v) {
@@ -3831,7 +3831,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case AsmOp::Trap: a_.ud2(); return;
             case AsmOp::FrameAddr: a_.mov_rr(RAX, RBP, true); return;
             case AsmOp::Blob: {
-                const String& s = mod_.strings[size & ~asm_blob_dual];
+                const String& s = mod_.strings[size & ~(asm_blob_dual | asm_blob_frame)];
                 usize from = 0, to = s.size();
                 if (size & asm_blob_dual) {
                     usize n = u8(s[0]) | usize(u8(s[1])) << 8 | usize(u8(s[2])) << 16 | usize(u8(s[3])) << 24;
@@ -4959,30 +4959,43 @@ class FuncGen : public FuncAlloc<FuncGen> {
     bool tail_frame_ok(const Inst* c) const {
         const String& name = c->callee->name;
         if (f_.calls_setjmp || name.find("setjmp") != String::npos || name == "vfork") return false;
-        return !allocas_escape();
+        return !allocas_escape(c->block);
     }
-    bool allocas_escape() const {
-        if (allocas_escape_ < 0) {
-            allocas_escape_ = 0;
+    // The frame can be left before a call only if the callee cannot have the address of a local variable: that is,
+    // if the call is not reachable from an instruction where one escapes.
+    bool allocas_escape(const Block* at) const {
+        if (escape_reach_.empty()) {
+            escape_reach_.assign(f_.blocks.size(), 0);
+            Vec<Block*> from;
+            auto escapes = [&](const Inst* u) {
+                if (!exchange(escape_reach_[u->block->id], u8(1))) from.push_back(u->block);
+            };
             Vec<Inst*> work;
+            Vec<u8> seen(uses_.start.size(), 0);
+            auto follow = [&](Inst* i) {
+                if (!exchange(seen[i->id], u8(1))) work.push_back(i);
+            };
             for (Inst* i : f_.blocks[0]->insts)
-                if (i->op == Op::Alloca) work.push_back(i);
-            while (!work.empty() && !allocas_escape_) {
+                if (i->op == Op::Alloca) follow(i);
+            while (!work.empty()) {
                 Inst* a = work.back();
                 work.pop_back();
                 for (Inst* u : uses_[a->id]) {
-                    if (u->op == Op::Load || (u->op == Op::Store && u->ops[1] != a)) continue;
+                    if (u->op == Op::Load || (u->op == Op::Store && u->ops[1] != a) || is_compare(u->op)) continue;
                     if (u->op == Op::MemCopy || (u->op == Op::VMem && vmem_address(u, a))) continue;
-                    if (u->op == Op::Add && u->ops[0] != u->ops[1]) {
-                        work.push_back(u);
-                        continue;
-                    }
-                    allocas_escape_ = 1;
-                    break;
+                    if (is_asm(u, AsmOp::Barrier) || (is_asm(u, AsmOp::Blob) && (asm_arg(u) & asm_blob_frame))) continue;
+                    if ((u->op == Op::Add && u->ops[0] != u->ops[1]) || u->op == Op::Phi || (u->op == Op::Select && u->ops[0] != a)) follow(u);
+                    else escapes(u);
                 }
             }
+            while (!from.empty()) {
+                Block* b = from.back();
+                from.pop_back();
+                for (Block* s : b->succs)
+                    if (!exchange(escape_reach_[s->id], u8(1))) from.push_back(s);
+            }
         }
-        return allocas_escape_;
+        return escape_reach_[at->id];
     }
 
     Block* wrap_ = nullptr;
@@ -8474,7 +8487,7 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
                 key_u64(h, u64(refs.strings.ordinal(i32(i->imm))));
                 if (refs.strings.size() > n) key_string(h, m, i->imm);
             } else if (is_asm(i, AsmOp::Blob) || is_asm(i, AsmOp::NakedBlob)) {
-                key_string(h, m, asm_arg(i) & ~asm_blob_dual);
+                key_string(h, m, asm_arg(i) & ~(asm_blob_dual | asm_blob_frame));
             }
             auto op_id = [](const Inst* x) { return x ? u64(u32(x->id)) : u64{0xffffffff}; };
             usize n = i->ops.size(), k = 0;

@@ -921,7 +921,7 @@ Stmt* Parser::asm_blob(
         }
     }
     Expr* call = mk(ExprKind::Syscall, long_type, loc);
-    call->ival = asm_imm(AsmOp::Blob, i64(lx_.strings.size() - 1) | (dual ? asm_blob_dual : 0));
+    call->ival = asm_imm(AsmOp::Blob, i64(lx_.strings.size() - 1) | (dual ? asm_blob_dual : 0) | (buf ? asm_blob_frame : 0));
     if (buf) call->args().push_back(cast(decay(var_ref(buf, loc)), long_type));
     seq = comma(seq, call);
     for (Op& x : ops)
