@@ -286,6 +286,8 @@ constexpr CallConv sysv{
 };
 static_assert(-park_xmm_tmp == sysv.red_zone);
 
+constexpr Reg raw_call_reg = R10;
+bool is_raw_call(const Function* callee) { return callee && callee->is_runtime && callee->name == "__ftl_fnptr_raw_likely"; }
 [[gnu::always_inline]] inline Reg next_arg_reg(bool fp, int& gi, int& fi) {
     if (fp) return fi < sysv.n_float_args ? static_cast<Reg>(sysv.float_args[fi++]) : NoReg;
     return gi < sysv.n_int_args ? static_cast<Reg>(sysv.int_args[gi++]) : NoReg;
@@ -1815,8 +1817,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
         }
         if (i->op == Op::Call) {
             int gi = 0, fi = 0;
+            bool raw = is_raw_call(i->callee);
             for (Inst* o : i->ops) {
-                i32 r = next_arg_reg(sse_arg(o->ty), gi, fi);
+                i32 r = exchange(raw, false) ? i32(raw_call_reg) : i32(next_arg_reg(sse_arg(o->ty), gi, fi));
                 if (r >= 0 && !skip_[o->id] && intervals_[o->id].fixed_hint < 0)
                     intervals_[o->id].fixed_hint = i8(r);
             }
@@ -3995,6 +3998,34 @@ class FuncGen : public FuncAlloc<FuncGen> {
     Vec<PMove> fwd_moves_;
     Vec<Move> pm_rest_{};
     Vec<Move> call_moves_{};
+    // A call to the code address in the first operand (its callee is called instead if it is not one, and returns 0).
+    void raw_call(Inst* i) {
+        constexpr Reg to = raw_call_reg;
+        Vec<Move> moves{{to, i->ops[0]}};
+        int gi = 0, fi = 0;
+        for (usize k = 1; k < i->ops.size(); ++k) moves.push_back({next_arg_reg(sse_arg(i->ops[k]->ty), gi, fi), i->ops[k]});
+        bool tail = tail_call(i);
+        if (!tail) save_before_call(i);
+        parallel_move(moves);
+        release_tmps();
+        leave_avx();
+        if (tail && framed_) leave_frame();
+        a_.alu_ri(Alu::Cmp, to, 0x10000, true);
+        if (tail) {
+            out_.calls.push_back({a_.jcc(CB), i->callee});
+            a_.byte(0x41), a_.byte(0xFF), a_.byte(0xE0 | (to & 7));
+            if (dbg_) [[unlikely]] cfi_frame(framed_);
+            return;
+        }
+        a_.byte(0x73), a_.byte(7);
+        out_.calls.push_back({a_.call(), i->callee});
+        a_.byte(0xEB), a_.byte(3);
+        a_.byte(0x41), a_.byte(0xFF), a_.byte(0xD0 | (to & 7));
+        load_pinned_masks();
+        if (i->ty != Ty::None) finish(i, sse_arg(i->ty) ? XMM0 : RAX);
+        restore_after_call(i);
+    }
+
     void parallel_move(const Vec<Move>& moves) {
         Vec<RegMove>& rr = pm_rr_;
         Vec<Move>& rest = pm_rest_;
@@ -7522,6 +7553,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 return;
             }
             case Op::Call: {
+                if (is_raw_call(i->callee)) return raw_call(i);
                 const Vec<Function*>& table = i->callee ? i->callee->fnptr_table : no_table_;
                 bool bound = !table.empty() && !i->callee->fnptr_unchecked;
                 Reg id = NoReg;
@@ -8026,6 +8058,10 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
                 }
                 return;
             }
+    if (is_raw_call(f)) {
+        for (u8 b : {0x31, 0xC0, 0x31, 0xD2, 0x66, 0x0F, 0xEF, 0xC0, 0xC3}) out.a.byte(b);
+        return;
+    }
     if (f->is_runtime && f->name == "__ftl_fnptr_raw") {
         for (u8 b : {0x48, 0x81, 0xFF, 0, 0, 1, 0,
                      0x72, 0x15,

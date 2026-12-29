@@ -14,6 +14,10 @@ int sigsetjmp(long* env, int savemask) { return (int)__builtin_syscall(__FTL_NR_
 long __ftl_vdso_call(long id, long* ts, long fn) { return __builtin_syscall(__FTL_NR_clock_gettime, id, (long)ts, fn); }
 #endif
 __attribute__((noinline, cold)) long __ftl_fnptr_raw(long id) { return __builtin_syscall(__FTL_NR_getpid, id); }
+#if defined(__x86_64__)
+/* The same when the pointer is probably a code address: the call is generated in each place (see x64/codegen.cpp). */
+__attribute__((noinline)) long __ftl_fnptr_raw_likely(long id) { return __builtin_syscall(__FTL_NR_getpid, id); }
+#endif
 void _Exit(int code) { __builtin_syscall(__FTL_NR_exit_group, code); }
 void _exit(int code) { __builtin_syscall(__FTL_NR_exit_group, code); }
 long __ftl_sig_set(int sig, __sighandler_t h, int flags, unsigned long mask, unsigned long* old_kernel, int* old_flags,

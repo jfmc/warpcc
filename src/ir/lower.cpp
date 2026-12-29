@@ -3085,7 +3085,7 @@ class Lowerer {
                 Function* callee = func_of(terminate ? prog_.uncaught : e->fn);
                 f_->calls_vec_alloc |= callee->vec_alloc;
                 Inst* c = mark_narrow(f_->new_inst(Op::Call, callee->ret_ty), e->fn->ty->base);
-                if (callee->is_runtime && callee->name == "__ftl_fnptr_raw")
+                if (callee->is_runtime && callee->name.starts_with("__ftl_fnptr_raw"))
                     c->ty = e->ty->kind == TypeKind::Void ? Ty::None : abi_ty(e->ty);
                 bool checked = e->b && prog_.exc_active && e->fn->may_throw && handlers();
                 Inst *ret_dst = nullptr, *ret_tmp = nullptr;

@@ -1851,7 +1851,10 @@ bool Parser::build_fn_dispatchers() {
                 ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
             }
             raw &= ints <= (arch_info.arch == Arch::A64 ? 7 : 5) && floats <= 8;
-            if (raw && from_data) raw_fn = runtime_func("__ftl_fnptr_raw");
+            if (raw && from_data) {
+                if (all->empty()) raw_fn = runtime_func("__ftl_fnptr_raw_likely");
+                if (!raw_fn) raw_fn = runtime_func("__ftl_fnptr_raw");
+            }
             i64 span = 0;
             for (Func* f : *all) span = max(span, func_ids_[f]);
             table = !parse_setup.shared && raw && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
